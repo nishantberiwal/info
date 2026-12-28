@@ -35,6 +35,13 @@ def cmd_backtest(a):
     index, prices = data.load(a.data, [s.upper() for s in a.symbols] or None)
     if not prices:
         raise ValueError("No stocks to test")
+    broken = [s for s, df in prices.items() if data.price_breaks(df)]
+    for s in broken:
+        del prices[s]
+    if broken:
+        print(f"Left out, prices look wrong (demerger or split): {', '.join(broken)}")
+    if not prices:
+        raise ValueError("No stocks left to test")
     p = Params(cost=a.cost / 100)
     cut = split_date(index)
     ready = {s: evaluate(df, index, p) for s, df in prices.items()}
@@ -96,11 +103,19 @@ def cmd_check(a):
     for symbol, date in picks:
         try:
             _, prices = data.load(a.data, [symbol])
-            show(check(symbol, prices[symbol], index, date))
+            df = prices[symbol]
+            r = check(symbol, df, index, date)
+            show(r)
+            recent = df[:r["date"]].index[-253:]
+            for day in data.price_breaks(df):
+                if day in recent:
+                    print(f"  WARNING: prices jump on {day.date()}, probably a demerger or "
+                          "split. Don't trust this result.")
         except (ValueError, FileNotFoundError) as e:
             failed = True
             print(f"\n{symbol}: could not check. {e}")
     print("\nNot checked here: results dates, news, and the option's spread, OI and IV.")
+    print("Paper trade only: these rules lost money in their last test (see README).")
     return 1 if failed else 0
 
 

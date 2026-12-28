@@ -3,6 +3,15 @@
 Checks bullish stock picks against fixed rules, and tests those rules on past prices.
 It judges the **stock**, not the option premium. It gives no guarantee and places no orders.
 
+## Result so far: the rules FAILED, so paper trade only
+
+Tested with prices up to 24 December 2026, on 97 large NSE stocks, with 10 years of Yahoo prices and 0.3% costs:
+
+| Period | Trades | Wins | Average per trade | Compared with NIFTY |
+|---|---|---|---|---|
+| Before 19 April 2024 | 763 | 38% | +1.7% | +0.5% |
+| After (unseen) | 245 | 27% | -1.4% | -1.5% |
+
 ## Set up
 
 ```
@@ -79,6 +88,8 @@ Never commit or share the secret.
 - **Option results:** premium decay, IV changes and spreads can turn a right call into a loss.
 - **Survivor bias:** `stocks.txt` lists companies that are large today, so past results look
   better than they would have been.
+- **Bad prices:** stocks with an overnight jump above 25% are left out, because it is usually
+  a demerger or split that was not adjusted. Smaller ones can slip through.
 - **Results dates and news:** check these yourself.
 - **Portfolio risk:** trades are counted separately, but several can lose together.
 

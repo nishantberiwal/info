@@ -185,12 +185,35 @@ def test_clean_rejects_bad_tables():
         data.clean(rising() * 0)
 
 
+def test_unadjusted_split_is_noticed():
+    df = rising()
+    assert data.price_breaks(df) == []
+    df.iloc[300:, :4] /= 2
+    assert data.price_breaks(df) == [df.index[300]]
+
+
 def test_unfinished_day_is_dropped():
     df = rising(days=3)
     day = df.index[-1].date()
     at = lambda h: dt.datetime.combine(day, dt.time(h), data.IST)
     assert len(data.drop_unfinished_day(df, at(11))) == 2
     assert len(data.drop_unfinished_day(df, at(16))) == 3
+
+
+def test_yahoo_reply_is_adjusted_and_dated_in_indian_time():
+    # 2024-06-03 and 2024-06-04, 9:15 am in India
+    df = data.parse_yahoo({
+        "timestamp": [1717386300, 1717472700],
+        "indicators": {
+            "quote": [dict(open=[100, 50], high=[110, 55], low=[90, 45], close=[100, 50],
+                           volume=[10, 20])],
+            "adjclose": [{"adjclose": [50, 50]}],
+        },
+    })
+    assert [str(d.date()) for d in df.index] == ["2024-06-03", "2024-06-04"]
+    assert df["high"].tolist() == [55, 55] and df["close"].tolist() == [50, 50]
+    with pytest.raises(ValueError):
+        data.parse_yahoo({"indicators": {}})
 
 
 def test_kite_download_is_split_into_allowed_parts():

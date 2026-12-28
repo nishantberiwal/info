@@ -5,10 +5,13 @@ date,open,high,low,close,volume. The index is data/NIFTY.csv.
 """
 import datetime as dt
 import os
+import time
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 import pandas as pd
+import requests
 
 INDEX = "NIFTY"
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -59,6 +62,13 @@ def load(folder, symbols=None):
     return prices.pop(INDEX), prices
 
 
+def price_breaks(df, limit=0.25):
+    """Days that opened more than 25% away from the last close. In large stocks
+    this nearly always means a demerger or split that was not adjusted."""
+    gap = df["open"] / df["close"].shift(1) - 1
+    return list(df.index[gap.abs() > limit])
+
+
 def drop_unfinished_day(df, now=None):
     """Remove today's candle until the market has closed. A half-finished day
     has too little volume and a close that can still change."""
@@ -75,12 +85,31 @@ def save(df, folder, symbol):
 
 
 def fetch_yahoo(symbol, years):
-    import yfinance as yf
-
     ticker = "^NSEI" if symbol == INDEX else f"{symbol}.NS"
-    df = yf.Ticker(ticker).history(period=f"{years}y", interval="1d", auto_adjust=True)
-    if df.empty:
-        raise ValueError(f"Yahoo returned no prices for {ticker}")
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(ticker, safe='')}"
+    for wait in (2, 5, 0):
+        reply = requests.get(url, params={"range": f"{years}y", "interval": "1d"},
+                             headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+        if reply.status_code not in (429, 500, 502, 503) or not wait:
+            break
+        time.sleep(wait)
+    if reply.status_code == 404:
+        raise ValueError(f"Yahoo has no prices for {ticker}")
+    reply.raise_for_status()
+    return parse_yahoo(reply.json()["chart"]["result"][0])
+
+
+def parse_yahoo(result):
+    """Turn Yahoo's reply into prices adjusted for splits and dividends."""
+    if not result.get("timestamp"):
+        raise ValueError("Yahoo returned no prices")
+    days = pd.to_datetime(result["timestamp"], unit="s", utc=True).tz_convert(IST)
+    df = pd.DataFrame(result["indicators"]["quote"][0], index=days)
+    adjusted = result["indicators"].get("adjclose")
+    if adjusted:
+        factor = pd.Series(adjusted[0]["adjclose"], index=days, dtype=float) / df["close"]
+        for c in ("open", "high", "low", "close"):
+            df[c] = df[c] * factor
     return clean(df)
 
 
