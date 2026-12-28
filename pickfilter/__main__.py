@@ -1,11 +1,11 @@
-"""Command line: python -m pickfilter <sample|login|fetch|check|backtest>"""
+"""Command line: python -m pickfilter <sample|login|fetch|check|backtest|oi-scan>"""
 import argparse
 import sys
 from dataclasses import replace
 
 import pandas as pd
 
-from . import data
+from . import buildup, data, oi
 from .backtest import EXITS, likely_range, run, split_date, stats, verdict
 from .check import check, read_picks
 from .rules import RULES, Params, evaluate
@@ -160,6 +160,23 @@ def cmd_fetch(a):
     return 1 if failed else 0
 
 
+def cmd_oi_scan(a):
+    today = pd.Timestamp.now(tz=data.IST).tz_localize(None).normalize()
+    for day in pd.bdate_range(end=today, periods=90):
+        oi.fetch_day(day, a.data)  # holidays have no file, and saved days are skipped
+    table = buildup.add_signals(oi.join_contracts(oi.load_futures(a.data, last=80)))
+    last, t = buildup.watchlist(table)
+    print(f"\nLong buildups after the close on {last.date()}. Prices are for the nearest future.\n")
+    print(f"  {'':<14}{'':<14}{'close':>10}{'picked at':>11}{'dip below':>11}{'enter above':>13}"
+          f"{'days left':>11}")
+    for symbol, r in t[t.status != "EXPIRED"].iterrows():
+        dip = f"{r.dip_price:.2f}" if r.status == "WAIT FOR DIP" else "-"
+        above = f"{r.enter_above:.2f}" if r.status == "DIPPED" else "-"
+        print(f"  {symbol:<14}{r.status:<14}{r.raw_close:>10.2f}{r.pick_price:>11.2f}{dip:>11}"
+              f"{above:>13}{buildup.WINDOW - int(r.age):>11}")
+    print("\nPaper trade only: this rule is unproven, and buying calls on it lost money (see README).")
+
+
 def cmd_sample(a):
     data.make_sample(a.data)
     print(f"Made-up prices saved in {a.data}. Results from them mean nothing.")
@@ -193,6 +210,7 @@ def main(argv=None):
     s.add_argument("symbols", nargs="*")
     s.add_argument("--file", help="CSV with symbol and, optionally, date")
     s.add_argument("--date", help="judge as of this day, YYYY-MM-DD")
+    add("oi-scan", cmd_oi_scan, "today's long buildups and when to enter", "data/fo")
     s = add("backtest", cmd_backtest, "test the filter on past prices")
     s.add_argument("symbols", nargs="*", help="default: every stock in the folder")
     s.add_argument("--exit", choices=list(EXITS), default="trail")

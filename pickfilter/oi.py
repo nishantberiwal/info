@@ -19,6 +19,12 @@ OLD = dict(INSTRUMENT="kind", SYMBOL="symbol", EXPIRY_DT="expiry", STRIKE_PR="st
 NEW = dict(FinInstrmTp="kind", TckrSymb="symbol", XpryDt="expiry", StrkPric="strike",
            OptnTp="side", OpnPric="open", HghPric="high", LwPric="low", ClsPric="close",
            TtlTrfVal="value", OpnIntrst="oi", ChngInOpnIntrst="oi_change")
+# Bonus issues, demergers and a special dividend too small for the automatic check.
+KNOWN_BREAKS = {
+    ("MOTHERSUMI", "2022-01-14"), ("RECLTD", "2022-08-17"), ("AARTIIND", "2022-10-19"),
+    ("IDFC", "2023-02-13"), ("ASTRAL", "2023-03-14"), ("POWERGRID", "2023-09-12"),
+    ("PFC", "2023-09-21"), ("BERGEPAINT", "2023-09-22"), ("CONCOR", "2025-07-04"),
+}
 KINDS = dict(FUTSTK="future", STF="future", FUTIDX="index", IDF="index", OPTSTK="option",
              STO="option")
 
@@ -81,7 +87,7 @@ def load_futures(folder, last=None):
     files = sorted(Path(folder).glob("*.csv.gz"))
     files = files[-last:] if last else files
     if not files:
-        raise FileNotFoundError(f"No F&O files in {folder}. Run 'fetch-oi' first.")
+        raise FileNotFoundError(f"No F&O files in {folder}. Run 'oi-scan' first.")
     parts = []
     for path in files:
         df = pd.read_csv(path, parse_dates=["expiry"])
@@ -94,20 +100,26 @@ def join_contracts(futures, break_limit=0.25):
 
     Each day's move is measured within one contract, so rolling to the next month
     adds no false jump. OI is summed over expiries, so rollover doesn't look like
-    new buying. `split` marks an overnight jump too big to be trading.
+    new buying. `split` marks a bonus, split or demerger: the price jump is removed,
+    but that day's OI change is not real and should be ignored.
     """
     f = futures.sort_values(["symbol", "expiry", "date"])
+    # Some rows have a close but no open, high or low.
+    for c in ("open", "high", "low"):
+        f[c] = f[c].where(f[c] > 0, f["close"])
     f["previous"] = f.groupby(["symbol", "expiry"]).close.shift(1)
     totals = f.groupby(["symbol", "date"]).agg(
         oi=("oi", "sum"), oi_change=("oi_change", "sum"), value=("value", "sum")
     )
-    usable = f[(f.value > 0) & (f.previous > 0) & ((f.expiry - f.date).dt.days >= 3)]
+    usable = f[(f.value > 0) & (f.close > 0) & (f.previous > 0) & ((f.expiry - f.date).dt.days >= 3)]
     near = usable.sort_values("expiry").drop_duplicates(["symbol", "date"])
     d = near.set_index(["symbol", "date"])[
         ["expiry", "open", "high", "low", "close", "previous"]
     ].join(totals).sort_index()
     d["raw_close"] = d["close"]
     d["split"] = (d.open / d.previous - 1).abs() > break_limit
+    known = pd.MultiIndex.from_tuples([(s, pd.Timestamp(x)) for s, x in KNOWN_BREAKS])
+    d["split"] |= d.index.isin(known)
     base = d.previous.where(~d.split, d.open)
     moves = d[["open", "high", "low", "close"]].div(base, axis=0)
     adjusted = moves.close.groupby(level="symbol").cumprod()

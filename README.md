@@ -1,9 +1,9 @@
 # Pick filter
 
-Checks bullish stock picks against fixed rules, and tests those rules on past prices.
-It judges the **stock**, not the option premium. It gives no guarantee and places no orders.
+Checks bullish stock picks against fixed rules, tests those rules on past prices, and scans
+for rising open interest. It judges the **stock**, not the option premium. It gives no guarantee and places no orders.
 
-## Result so far: the rules FAILED, so paper trade only
+## Result so far: the five rules FAILED, so paper trade only
 
 Tested with prices up to 24 December 2026, on 97 large NSE stocks, with 10 years of Yahoo prices and 0.3% costs:
 
@@ -32,6 +32,31 @@ python -m pickfilter check RELIANCE TCS
 | **SKIP** | The market, trend or strength is wrong. Leave it. |
 | **WAIT** | A good stock, but too early. It shows the price it must close above. |
 | **ENTER** | Every rule passes today. It shows the stop. |
+
+## Open interest scan (long buildup)
+
+```
+python -m pickfilter oi-scan
+```
+
+Run it after about 7 pm, when NSE has published the day's F&O file. The first run downloads
+about four months of files.
+
+1. **Pick:** price, turnover and OI (all expiries added together) rose. Keep the 5 biggest OI increases.
+2. **Wait for a dip:** within 5 days, a close 2% or more below the pick-day close, but no more
+   than 3% below the pick-day low.
+3. **Enter:** the first close above the previous day's high, still within those 5 days. Buy at the next open.
+4. **Exit:** after 10 trading days. The study tested no stop-loss.
+
+**Result: better timing, but unproven.** Average difference from NIFTY after 10 days, with 0.15% costs:
+
+| Entry | 2020-2024 | 2025-2026 (unseen) |
+|---|---|---|
+| Buy the morning after the pick | -0.01% | -0.05% |
+| Wait for the dip and recovery | +0.31% | +0.40% (likely range -0.50% to +1.39%) |
+
+At-the-money **calls lost money** in 2025-2026 with either entry: about 7% of the premium over
+10 days with the dip rule, assuming 3% for spread and charges.
 
 ## Test the rules
 
