@@ -1,6 +1,6 @@
 import pandas as pd
 
-from pickfilter.buildup import add_signals, watchlist
+from pickfilter.buildup import add_signals, follow, new_trades, running_trades, watchlist
 
 
 def table(after, split_on_pick=False):
@@ -48,3 +48,49 @@ def test_watchlist_status_uses_real_prices():
     assert status([(103, 100, 100.5), (104, 101, 103.5)]).status == "ENTER"
     assert status([(103, 100, 100.5), (104, 101, 103.5), (105, 103, 104)]).status == "ENTERED"
     assert status([(100, 94, 95)]).status == "FELL TOO FAR"
+
+
+# --- the 3-day trade ---
+
+FLAT = (100, 101, 99, 100)
+
+
+def test_trade_stop_target_and_time():
+    # ATR 2 gives a stop at 97 and a target at 104.5
+    assert follow([FLAT, (100, 101, 96, 98)], 2)["sold"] == 97
+    assert follow([FLAT, (95, 96, 94, 95)], 2)["sold"] == 95  # opened below the stop
+    assert follow([FLAT, (100, 105, 99, 104)], 2)["sold"] == 104.5
+    assert follow([(100, 106, 96, 104)], 2)["status"] == "STOPPED"  # touched both
+    assert follow([FLAT] * 3, 2)["status"] == "DAY 3 CLOSE"
+    still = follow([FLAT] * 2, 2)
+    assert still["status"] == "OPEN" and still["day"] == 2
+
+
+def test_stop_is_never_more_than_8_percent_away():
+    assert follow([FLAT], 20)["stop"] == 92
+
+
+def futures_on(date, closes):
+    return pd.DataFrame([dict(symbol="X", date=date, expiry=pd.Timestamp(e), close=c)
+                         for e, c in closes.items()])
+
+
+def test_new_trade_uses_a_contract_with_time_left_and_the_nearest_call():
+    d = add_signals(table([(103, 100, 100.5), (104, 101, 103.5)]))
+    last = d.index[-1][1]
+    near, far = last + pd.Timedelta(days=5), last + pd.Timedelta(days=33)
+    futures = futures_on(last, {near: 1035, far: 1040})
+    options = pd.DataFrame(dict(symbol="X", expiry=[near, far, far], strike=[1035, 1040, 1080],
+                                close=[1.0, 2.0, 3.0]))
+    (p,) = new_trades(d, futures, options)
+    assert (p["expiry"], p["close"], p["option"].close) == (far, 1040, 2.0)
+    assert p["stop"] < p["close"] < p["skip_above"] and p["target"] > p["close"]
+
+
+def test_running_trade_is_shown_in_todays_prices():
+    d = table([(103, 100, 100.5), (104, 101, 103.5), (104.2, 103, 104)])
+    d["open"] = d.close - 0.5
+    d = add_signals(d)
+    last = d.index[-1][1]
+    (t,) = running_trades(d, futures_on(last, {last + pd.Timedelta(days=30): 1040}))
+    assert (t["status"], t["day"], t["buy"]) == ("OPEN", 1, 1035)

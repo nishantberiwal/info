@@ -87,12 +87,18 @@ def load_futures(folder, last=None):
     files = sorted(Path(folder).glob("*.csv.gz"))
     files = files[-last:] if last else files
     if not files:
-        raise FileNotFoundError(f"No F&O files in {folder}. Run 'oi-scan' first.")
+        raise FileNotFoundError(f"No F&O files in {folder}. Run 'plan' first.")
     parts = []
     for path in files:
         df = pd.read_csv(path, parse_dates=["expiry"])
         parts.append(df[df.kind != "option"].assign(date=pd.Timestamp(path.name[:10])))
     return pd.concat(parts, ignore_index=True)
+
+
+def load_calls(folder, date):
+    """Near-the-money stock calls that traded on one day."""
+    df = pd.read_csv(Path(folder) / f"{date:%Y-%m-%d}.csv.gz", parse_dates=["expiry"])
+    return df[df.kind == "option"]
 
 
 def join_contracts(futures, break_limit=0.25):

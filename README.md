@@ -33,30 +33,38 @@ python -m pickfilter check RELIANCE TCS
 | **WAIT** | A good stock, but too early. It shows the price it must close above. |
 | **ENTER** | Every rule passes today. It shows the stop. |
 
-## Open interest scan (long buildup)
+## The evening plan (open interest picks, 3-day trades)
 
 ```
-python -m pickfilter oi-scan
+python -m pickfilter plan
 ```
 
-Run it after about 7 pm, when NSE has published the day's F&O file. The first run downloads
-about four months of files.
+Run it after about 7 pm on a trading day, when NSE has published the F&O file. The first run
+downloads about four months of files. It prints new trades with entry, stop, target and exit,
+then trades already running, then a watchlist. `--date 2026-12-23` shows the plan for a past day.
 
-1. **Pick:** price, turnover and OI (all expiries added together) rose. Keep the 5 biggest OI increases.
+1. **Pick:** price, turnover and OI (all expiries added together) rose. Keep the 5 biggest OI
+   increases in percent. Bonus and split days don't count.
 2. **Wait for a dip:** within 5 days, a close 2% or more below the pick-day close, but no more
    than 3% below the pick-day low.
-3. **Enter:** the first close above the previous day's high, still within those 5 days. Buy at the next open.
-4. **Exit:** after 10 trading days. The study tested no stop-loss.
+3. **Enter:** after the first close above the previous day's high, still within those 5 days, buy
+   at the next open. Skip it if it opens more than 0.5 ATR higher. ATR is the average daily range.
+4. **Stop:** 1.5 ATR below the buy price, 8% at most. **Target:** 1.5 times that risk.
+5. **Time:** out by the close of day 3. If the trade is in profit then, the plan asks you to decide.
 
-**Result: better timing, but unproven.** Average difference from NIFTY after 10 days, with 0.15% costs:
+**Result: better than buying the list, but about break-even on unseen data.** Futures prices,
+0.2% costs per trade:
 
-| Entry | 2020-2024 | 2025-2026 (unseen) |
+| Average per trade | 2020-2024 | 2025-2026 (unseen) |
 |---|---|---|
-| Buy the morning after the pick | -0.01% | -0.05% |
-| Wait for the dip and recovery | +0.31% | +0.40% (likely range -0.50% to +1.39%) |
+| Moneycontrol-style list, bought next morning | -0.22% | -0.32% |
+| This plan | +0.52% (886 trades) | +0.06% (323 trades, likely range -0.61% to +0.69%) |
 
-At-the-money **calls lost money** in 2025-2026 with either entry: about 7% of the premium over
-10 days with the dip rule, assuming 3% for spread and charges.
+- **Carrying winners** past day 3 for 5 more days averaged +1.1% in 2020-2024 but +0.2% in 2025-2026.
+- **At-the-money calls** on this plan lost 1.1% of the premium per trade in 2020-2024 and 3.4% in
+  2025-2026, assuming 3% for spread and charges. In-the-money calls did worse.
+- The 2025-2026 period has now been looked at more than once, so only paper trades from here on
+  are a truly fresh test.
 
 ## Test the rules
 

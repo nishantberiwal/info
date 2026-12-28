@@ -1,4 +1,4 @@
-"""Command line: python -m pickfilter <sample|login|fetch|check|backtest|oi-scan>"""
+"""Command line: python -m pickfilter <sample|login|fetch|check|backtest|plan>"""
 import argparse
 import sys
 from dataclasses import replace
@@ -160,21 +160,76 @@ def cmd_fetch(a):
     return 1 if failed else 0
 
 
-def cmd_oi_scan(a):
+def cmd_plan(a):
     today = pd.Timestamp.now(tz=data.IST).tz_localize(None).normalize()
+    if a.date:
+        today = min(today, pd.Timestamp(a.date))
     for day in pd.bdate_range(end=today, periods=90):
         oi.fetch_day(day, a.data)  # holidays have no file, and saved days are skipped
-    table = buildup.add_signals(oi.join_contracts(oi.load_futures(a.data, last=80)))
-    last, t = buildup.watchlist(table)
-    print(f"\nLong buildups after the close on {last.date()}. Prices are for the nearest future.\n")
-    print(f"  {'':<14}{'':<14}{'close':>10}{'picked at':>11}{'dip below':>11}{'enter above':>13}"
-          f"{'days left':>11}")
-    for symbol, r in t[t.status != "EXPIRED"].iterrows():
-        dip = f"{r.dip_price:.2f}" if r.status == "WAIT FOR DIP" else "-"
-        above = f"{r.enter_above:.2f}" if r.status == "DIPPED" else "-"
-        print(f"  {symbol:<14}{r.status:<14}{r.raw_close:>10.2f}{r.pick_price:>11.2f}{dip:>11}"
-              f"{above:>13}{buildup.WINDOW - int(r.age):>11}")
-    print("\nPaper trade only: this rule is unproven, and buying calls on it lost money (see README).")
+    futures = oi.load_futures(a.data)
+    futures = futures[futures.date.isin(sorted(futures.date[futures.date <= today].unique())[-80:])]
+    table = buildup.add_signals(oi.join_contracts(futures))
+    last, watch = buildup.watchlist(table)
+    print(f"\nPLAN FOR THE NEXT TRADING DAY, from the close on {last:%a %d %b %Y}")
+    if last < today:
+        print(f"  Note: there is no NSE file for {today:%d %b}. It appears around 7 pm on trading days.")
+    nifty = futures[(futures.symbol == "NIFTY")]
+    nifty = nifty.sort_values("expiry").drop_duplicates("date").sort_values("date").close
+    side = "above" if nifty.iloc[-1] > nifty.tail(20).mean() else "BELOW"
+    print(f"  NIFTY is {side} its 20-day average.")
+
+    print("\n1. NEW TRADES")
+    plans = buildup.new_trades(table, futures, oi.load_calls(a.data, last))
+    if not plans:
+        print("  None. No stock passed today, so don't force a trade.")
+    for p in plans:
+        print(f"\n  {p['symbol']}  ({p['expiry']:%d %b} future closed at {p['close']:.2f})")
+        print(f"    Buy     at the open. Skip it if it opens above {p['skip_above']:.2f}")
+        print(f"    Stop    {p['risk']:.2f} below your buy price (about {p['stop']:.2f})")
+        print(f"    Target  {p['risk'] * buildup.TARGET_R:.2f} above your buy price "
+              f"(about {p['target']:.2f})")
+        print("    Time    out by 3:15 pm on day 3, counting the buying day as day 1")
+        if p["option"] is not None:
+            c = p["option"]
+            print(f"    Call    {c.strike:g} CE {c.expiry:%d %b}, closed at {c.close:.2f}. "
+                  "Exit when the FUTURE hits the stop or target")
+
+    print("\n2. TRADES ALREADY RUNNING")
+    running = buildup.running_trades(table, futures)
+    if not running:
+        print("  None.")
+    for t in running:
+        print(f"\n  {t['symbol']}  bought {t['buy']:.2f}, now {t['close']:.2f} "
+              f"({t['close'] / t['buy'] - 1:+.1%}), day {t['day']}")
+        if t["status"] == "SKIPPED":
+            print("    SKIPPED. It opened too high to buy.")
+        elif t["status"] == "DAY 3 CLOSE":
+            print(f"    CLOSED at {t['sold']:.2f} on day 3, unless you chose to carry it.")
+        elif t["status"] != "OPEN":
+            print(f"    {t['status']} at {t['sold']:.2f}.")
+        elif t["day"] < buildup.MAX_DAYS - 1:
+            print(f"    HOLD. Stop {t['stop']:.2f}, target {t['target']:.2f}.")
+        else:
+            print(f"    THE NEXT TRADING DAY IS DAY 3. Stop {t['stop']:.2f}, target {t['target']:.2f}. At 3:15 pm:")
+            print(f"      Below {t['buy']:.2f}: sell.")
+            print(f"      Above {t['buy']:.2f}: YOUR DECISION. Sell, or carry with the stop raised to "
+                  "your buy price.")
+            print("      Winners carried 5 more days averaged +1.1% in 2020-24 but only +0.2% in 2025-26.")
+
+    print("\n3. WATCHLIST (nearest future)")
+    show_watch(watch[watch.status == "DIPPED"], "Dipped. Enter only after a close above:", "enter_above")
+    show_watch(watch[watch.status == "WAIT FOR DIP"], "Strong OI, too early. Wait for a close below:",
+               "dip_price")
+    print("\nPaper trade only. In 2025-26 this plan about broke even, and buying calls lost money.")
+    print("Check results dates and news yourself.")
+
+
+def show_watch(t, title, level):
+    if len(t):
+        print(f"\n  {title}")
+    for symbol, r in t.iterrows():
+        print(f"    {symbol:<13}{r[level]:>10.2f}   now {r.raw_close:>10.2f}"
+              f"   {buildup.WINDOW - int(r.age)} days left")
 
 
 def cmd_sample(a):
@@ -210,7 +265,8 @@ def main(argv=None):
     s.add_argument("symbols", nargs="*")
     s.add_argument("--file", help="CSV with symbol and, optionally, date")
     s.add_argument("--date", help="judge as of this day, YYYY-MM-DD")
-    add("oi-scan", cmd_oi_scan, "today's long buildups and when to enter", "data/fo")
+    s = add("plan", cmd_plan, "the evening plan: entries, stops, targets and exits", "data/fo")
+    s.add_argument("--date", help="plan as of this past day, YYYY-MM-DD")
     s = add("backtest", cmd_backtest, "test the filter on past prices")
     s.add_argument("symbols", nargs="*", help="default: every stock in the folder")
     s.add_argument("--exit", choices=list(EXITS), default="trail")
