@@ -1,6 +1,8 @@
 import pandas as pd
 
-from pickfilter.buildup import add_signals, follow, new_trades, running_trades, watchlist
+from pickfilter.buildup import (
+    PLANS, add_signals, follow, new_trades, paper_score, running_trades, watchlist,
+)
 
 
 def table(after, split_on_pick=False):
@@ -61,7 +63,7 @@ def test_trade_stop_target_and_time():
     assert follow([FLAT, (95, 96, 94, 95)], 2)["sold"] == 95  # opened below the stop
     assert follow([FLAT, (100, 105, 99, 104)], 2)["sold"] == 104.5
     assert follow([(100, 106, 96, 104)], 2)["status"] == "STOPPED"  # touched both
-    assert follow([FLAT] * 3, 2)["status"] == "DAY 3 CLOSE"
+    assert follow([FLAT] * 3, 2)["status"] == "TIME UP"
     still = follow([FLAT] * 2, 2)
     assert still["status"] == "OPEN" and still["day"] == 2
 
@@ -92,5 +94,28 @@ def test_running_trade_is_shown_in_todays_prices():
     d["open"] = d.close - 0.5
     d = add_signals(d)
     last = d.index[-1][1]
-    (t,) = running_trades(d, futures_on(last, {last + pd.Timedelta(days=30): 1040}))
-    assert (t["status"], t["day"], t["buy"]) == ("OPEN", 1, 1035)
+    futures = futures_on(last, {last + pd.Timedelta(days=30): 1040})
+    for plan in PLANS:
+        (t,) = running_trades(d, futures, plan)
+        assert (t["status"], t["day"], t["buy"]) == ("OPEN", 1, 1035)
+
+
+def test_20_day_version_has_no_target():
+    big_move = [FLAT] + [(120, 121, 119, 120)] * 19
+    assert follow(big_move[:19], 2, **PLANS["20-day"])["status"] == "OPEN"
+    done = follow(big_move, 2, **PLANS["20-day"])
+    assert (done["status"], done["sold"], done["day"]) == ("TIME UP", 120, 20)
+
+
+def test_finished_trades_leave_the_list_but_stay_in_the_score(monkeypatch):
+    # Enters at 103.5, then falls through the stop on the second day after buying.
+    fall = [(104.2, 103, 104), (104, 90, 91), (92, 90, 91)]
+    d = table([(103, 100, 100.5), (104, 101, 103.5), *fall])
+    d["open"] = d.close
+    monkeypatch.setattr("pickfilter.buildup.PAPER_START", d.index[0][1])
+    d = add_signals(d)
+    last = d.index[-1][1]
+    futures = futures_on(last, {last + pd.Timedelta(days=30): 910})
+    assert running_trades(d, futures, "20-day") == []
+    gains, still_open = paper_score(d, "20-day")
+    assert len(gains) == 1 and gains[0] < -0.02 and still_open == 0

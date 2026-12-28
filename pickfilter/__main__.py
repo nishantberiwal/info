@@ -164,10 +164,11 @@ def cmd_plan(a):
     today = pd.Timestamp.now(tz=data.IST).tz_localize(None).normalize()
     if a.date:
         today = min(today, pd.Timestamp(a.date))
-    for day in pd.bdate_range(end=today, periods=90):
+    # Picks need 50 days of history, and 20-day trades look back 25 days more.
+    first = min(today, buildup.PAPER_START) - pd.Timedelta(days=130)
+    for day in pd.bdate_range(first, today):
         oi.fetch_day(day, a.data)  # holidays have no file, and saved days are skipped
-    futures = oi.load_futures(a.data)
-    futures = futures[futures.date.isin(sorted(futures.date[futures.date <= today].unique())[-80:])]
+    futures = oi.load_futures(a.data, first, today)
     table = buildup.add_signals(oi.join_contracts(futures))
     last, watch = buildup.watchlist(table)
     print(f"\nPLAN FOR THE NEXT TRADING DAY, from the close on {last:%a %d %b %Y}")
@@ -186,42 +187,56 @@ def cmd_plan(a):
         print(f"\n  {p['symbol']}  ({p['expiry']:%d %b} future closed at {p['close']:.2f})")
         print(f"    Buy     at the open. Skip it if it opens above {p['skip_above']:.2f}")
         print(f"    Stop    {p['risk']:.2f} below your buy price (about {p['stop']:.2f})")
-        print(f"    Target  {p['risk'] * buildup.TARGET_R:.2f} above your buy price "
-              f"(about {p['target']:.2f})")
-        print("    Time    out by 3:15 pm on day 3, counting the buying day as day 1")
+        print(f"    3-day   sell {p['risk'] * buildup.TARGET_R:.2f} above your buy price "
+              f"(about {p['target']:.2f}), or by 3:15 pm on day 3")
+        print("    20-day  no target, sell by 3:15 pm on day 20")
+        print("    The buying day is day 1.")
         if p["option"] is not None:
             c = p["option"]
             print(f"    Call    {c.strike:g} CE {c.expiry:%d %b}, closed at {c.close:.2f}. "
-                  "Exit when the FUTURE hits the stop or target")
+                  "3-day version only. Exit when the FUTURE hits the stop or target")
 
     print("\n2. TRADES ALREADY RUNNING")
-    running = buildup.running_trades(table, futures)
-    if not running:
-        print("  None.")
-    for t in running:
-        print(f"\n  {t['symbol']}  bought {t['buy']:.2f}, now {t['close']:.2f} "
-              f"({t['close'] / t['buy'] - 1:+.1%}), day {t['day']}")
-        if t["status"] == "SKIPPED":
-            print("    SKIPPED. It opened too high to buy.")
-        elif t["status"] == "DAY 3 CLOSE":
-            print(f"    CLOSED at {t['sold']:.2f} on day 3, unless you chose to carry it.")
-        elif t["status"] != "OPEN":
-            print(f"    {t['status']} at {t['sold']:.2f}.")
-        elif t["day"] < buildup.MAX_DAYS - 1:
-            print(f"    HOLD. Stop {t['stop']:.2f}, target {t['target']:.2f}.")
-        else:
-            print(f"    THE NEXT TRADING DAY IS DAY 3. Stop {t['stop']:.2f}, target {t['target']:.2f}. At 3:15 pm:")
-            print(f"      Below {t['buy']:.2f}: sell.")
-            print(f"      Above {t['buy']:.2f}: YOUR DECISION. Sell, or carry with the stop raised to "
-                  "your buy price.")
-            print("      Winners carried 5 more days averaged +1.1% in 2020-24 but only +0.2% in 2025-26.")
+    for plan in buildup.PLANS:
+        print(f"\n  {plan} version")
+        running = buildup.running_trades(table, futures, plan)
+        if not running:
+            print("    None.")
+        for t in running:
+            show_trade(t, plan)
 
     print("\n3. WATCHLIST (nearest future)")
     show_watch(watch[watch.status == "DIPPED"], "Dipped. Enter only after a close above:", "enter_above")
     show_watch(watch[watch.status == "WAIT FOR DIP"], "Strong OI, too early. Wait for a close below:",
                "dip_price")
-    print("\nPaper trade only. In 2025-26 this plan about broke even, and buying calls lost money.")
+    print(f"\n4. PAPER SCORE for signals since {buildup.PAPER_START:%d %b %Y}, after costs")
+    for plan in buildup.PLANS:
+        gains, still_open = buildup.paper_score(table, plan)
+        result = (f"{sum(g > 0 for g in gains) / len(gains):.0%} won, "
+                  f"average {sum(gains) / len(gains):+.2%}" if gains else "no result yet")
+        print(f"  {plan:<7} {len(gains)} finished, {still_open} open: {result}")
+
+    print("\nPaper trade only. Neither version is proven, and buying calls lost money.")
     print("Check results dates and news yourself.")
+
+
+def show_trade(t, plan):
+    days = buildup.PLANS[plan]["max_days"]
+    print(f"    {t['symbol']}  bought {t['buy']:.2f}, now {t['close']:.2f} "
+          f"({t['close'] / t['buy'] - 1:+.1%}), day {t['day']} of {days}")
+    levels = f"Stop {t['stop']:.2f}" + (f", target {t['target']:.2f}" if t["target"] else "")
+    if t["status"] == "SKIPPED":
+        print("      SKIPPED. It opened too high to buy.")
+    elif t["status"] != "OPEN":
+        print(f"      {t['status']}. Sold at {t['sold']:.2f} ({t['sold'] / t['buy'] - 1:+.1%}).")
+    elif t["day"] < days - 1:
+        print(f"      HOLD. {levels}.")
+    elif plan == "3-day":
+        print(f"      THE NEXT TRADING DAY IS DAY 3. {levels}. At 3:15 pm:")
+        print(f"        Below {t['buy']:.2f}: sell.")
+        print(f"        Above {t['buy']:.2f}: YOUR DECISION. Sell, or carry it as a 20-day trade.")
+    else:
+        print(f"      LAST DAY NEXT. {levels}. Sell by 3:15 pm.")
 
 
 def show_watch(t, title, level):

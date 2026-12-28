@@ -7,8 +7,10 @@ Dip:   within 5 days, a close at least 2% below the pick-day close, without
 Enter: after the dip, still within 5 days of the pick, the first close above the
        previous day's high. Buy at the next open, unless it opens more than half
        an average day's range (ATR) higher.
-Exit:  stop at 1.5 ATR below the buy price (8% at most), target at 1.5x that risk,
-       otherwise the close of day 3. The buying day is day 1.
+Stop:  1.5 ATR below the buy price, 8% at most.
+Exit:  two versions run side by side, and the buying day is day 1:
+       3-day   target at 1.5x the risk, otherwise the close of day 3
+       20-day  no target, sold at the close of day 20
 """
 import pandas as pd
 
@@ -20,7 +22,9 @@ STOP_ATR = 1.5
 MAX_STOP = 0.08
 TARGET_R = 1.5
 MAX_GAP_ATR = 0.5
-MAX_DAYS = 3
+PLANS = {"3-day": dict(max_days=3, target_r=TARGET_R), "20-day": dict(max_days=20, target_r=None)}
+COST = 0.002  # round trip
+PAPER_START = pd.Timestamp("2026-12-28")  # signals from this day on count in the paper score
 MIN_EXPIRY_DAYS = 10
 
 
@@ -89,25 +93,25 @@ def risk(price, atr):
     return min(STOP_ATR * atr, MAX_STOP * price)
 
 
-def follow(days, atr):
+def follow(days, atr, max_days=3, target_r=TARGET_R):
     """Follow one trade through its days so far (open, high, low, close per day).
 
-    Returns the buy price, stop, target, status and sale price. If a day touches
-    both the stop and the target, the stop counts.
+    Returns the buy price, stop, target, status, sale price and last day. If a day
+    touches both the stop and the target, the stop counts.
     """
     buy = days[0][0]
     stop = buy - risk(buy, atr)
-    target = buy + TARGET_R * (buy - stop)
+    target = buy + target_r * (buy - stop) if target_r else None
     status, sold = "OPEN", None
-    for n, (open_, high, low, close) in enumerate(days[:MAX_DAYS], start=1):
+    for n, (open_, high, low, close) in enumerate(days[:max_days], start=1):
         if n > 1 and open_ <= stop:
             status, sold = "STOPPED", open_
         elif low <= stop:
             status, sold = "STOPPED", stop
-        elif high >= target:
+        elif target and high >= target:
             status, sold = "TARGET HIT", max(open_, target)
-        elif n == MAX_DAYS:
-            status, sold = "DAY 3 CLOSE", close
+        elif n == max_days:
+            status, sold = "TIME UP", close
         if sold is not None:
             break
     return dict(buy=buy, stop=stop, target=target, status=status, sold=sold, day=n)
@@ -148,23 +152,46 @@ def new_trades(d, futures, options):
     return plans
 
 
-def running_trades(d, futures):
-    """Trades signalled on the 3 days before the latest one, in today's prices."""
+def _started(d, first):
+    """Each signal since `first` that has at least one day of prices after it."""
+    signals = d[d.enter & (d.index.get_level_values("date") >= first)].index
+    for symbol, date in signals:
+        t = d.loc[symbol]
+        after = t[t.index > date]
+        if len(after):
+            s = t.loc[date]
+            skipped = after.open.iloc[0] > s.close + MAX_GAP_ATR * s.atr
+            yield symbol, after, s.atr, skipped
+
+
+def running_trades(d, futures, plan):
+    """Trades that are open, or that ended on the latest day, in today's prices."""
     dates = d.index.get_level_values("date").unique().sort_values()
     rows = []
-    for symbol, signalled in d[d.enter & d.index.isin(dates[-MAX_DAYS - 1:-1], level="date")].index:
-        t = d.loc[symbol]
-        after = t[t.index > signalled]
+    for symbol, after, atr, skipped in _started(d, dates[-PLANS[plan]["max_days"] - 1:][0]):
         quote = contract(futures, symbol, dates[-1])
-        if after.empty or quote is None or after.index[-1] != dates[-1]:
-            continue
-        s = t.loc[signalled]
-        skipped = after.open.iloc[0] > s.close + MAX_GAP_ATR * s.atr
-        trade = follow(after[["open", "high", "low", "close"]].to_numpy(), s.atr)
+        trade = follow(after[["open", "high", "low", "close"]].to_numpy(), atr, **PLANS[plan])
         if skipped:
-            trade["status"] = "SKIPPED"
+            trade.update(status="SKIPPED", day=1)
+        ended_before = trade["status"] != "OPEN" and trade["day"] < len(after)
+        if quote is None or after.index[-1] != dates[-1] or ended_before:
+            continue
         scale = quote[1] / after.close.iloc[-1]
         for k in ("buy", "stop", "target", "sold"):
             trade[k] = None if trade[k] is None else trade[k] * scale
         rows.append(dict(symbol=symbol, expiry=quote[0], close=quote[1], **trade))
     return rows
+
+
+def paper_score(d, plan):
+    """Gains after costs for finished trades since PAPER_START, and the number still open."""
+    gains, still_open = [], 0
+    for _, after, atr, skipped in _started(d, PAPER_START):
+        if skipped:
+            continue
+        t = follow(after[["open", "high", "low", "close"]].to_numpy(), atr, **PLANS[plan])
+        if t["status"] == "OPEN":
+            still_open += 1
+        else:
+            gains.append(t["sold"] / t["buy"] - 1 - COST)
+    return gains, still_open

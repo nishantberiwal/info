@@ -33,7 +33,7 @@ python -m pickfilter check RELIANCE TCS
 | **WAIT** | A good stock, but too early. It shows the price it must close above. |
 | **ENTER** | Every rule passes today. It shows the stop. |
 
-## The evening plan (open interest picks, 3-day trades)
+## The evening plan (open interest picks)
 
 ```
 python -m pickfilter plan
@@ -41,7 +41,7 @@ python -m pickfilter plan
 
 Run it after about 7 pm on a trading day, when NSE has published the F&O file. The first run
 downloads about four months of files. It prints new trades with entry, stop, target and exit,
-then trades already running, then a watchlist. `--date 2026-12-23` shows the plan for a past day.
+then trades already running, a watchlist, and a paper score for signals since 28 December 2026. `--date 2026-12-23` shows the plan for a past day.
 
 1. **Pick:** price, turnover and OI (all expiries added together) rose. Keep the 5 biggest OI
    increases in percent. Bonus and split days don't count.
@@ -49,8 +49,11 @@ then trades already running, then a watchlist. `--date 2026-12-23` shows the pla
    than 3% below the pick-day low.
 3. **Enter:** after the first close above the previous day's high, still within those 5 days, buy
    at the next open. Skip it if it opens more than 0.5 ATR higher. ATR is the average daily range.
-4. **Stop:** 1.5 ATR below the buy price, 8% at most. **Target:** 1.5 times that risk.
-5. **Time:** out by the close of day 3. If the trade is in profit then, the plan asks you to decide.
+4. **Stop:** 1.5 ATR below the buy price, 8% at most.
+5. **Exit**, in two versions to compare on paper:
+   - **3-day:** target at 1.5 times the risk, otherwise the close of day 3. If the trade is in
+     profit then, the plan asks you to decide.
+   - **20-day:** no target. Sell at the stop or at the close of day 20.
 
 **Result: better than buying the list, but about break-even on unseen data.** Futures prices,
 0.2% costs per trade:
@@ -58,10 +61,15 @@ then trades already running, then a watchlist. `--date 2026-12-23` shows the pla
 | Average per trade | 2020-2024 | 2025-2026 (unseen) |
 |---|---|---|
 | Moneycontrol-style list, bought next morning | -0.22% | -0.32% |
-| This plan | +0.52% (886 trades) | +0.06% (323 trades, likely range -0.61% to +0.69%) |
+| 3-day version | +0.52% (886 trades) | +0.06% (323 trades, likely range -0.61% to +0.69%) |
+| 20-day version | +1.60% (884 trades) | +0.25% (293 trades, likely range -1.08% to +1.76%) |
 
+- **20-day version, 2025-2026:** 37% won, average win +8.7%, average loss -4.6%. An account split
+  over five positions lost 3% in total, and fell 22% at its worst.
+- **More optimising made it worse.** The best of 120 stop, trailing-stop, holding and NIFTY-filter
+  combinations made 17% a year in 2020-2024, then lost 18% a year in 2025-2026.
 - **Carrying winners** past day 3 for 5 more days averaged +1.1% in 2020-2024 but +0.2% in 2025-2026.
-- **At-the-money calls** on this plan lost 1.1% of the premium per trade in 2020-2024 and 3.4% in
+- **At-the-money calls** on the 3-day version lost 1.1% of the premium per trade in 2020-2024 and 3.4% in
   2025-2026, assuming 3% for spread and charges. In-the-money calls did worse.
 - The 2025-2026 period has now been looked at more than once, so only paper trades from here on
   are a truly fresh test.

@@ -82,10 +82,10 @@ def fetch_day(day, folder, session=requests):
     return True
 
 
-def load_futures(folder, last=None):
-    """All saved futures rows, oldest first. `last` keeps only the latest days."""
-    files = sorted(Path(folder).glob("*.csv.gz"))
-    files = files[-last:] if last else files
+def load_futures(folder, first, last):
+    """Saved futures rows for the days from `first` to `last`."""
+    files = [p for p in sorted(Path(folder).glob("*.csv.gz"))
+             if f"{first:%Y-%m-%d}" <= p.name[:10] <= f"{last:%Y-%m-%d}"]
     if not files:
         raise FileNotFoundError(f"No F&O files in {folder}. Run 'plan' first.")
     parts = []
