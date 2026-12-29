@@ -1,11 +1,12 @@
 """Command line: python -m pickfilter <sample|login|fetch|check|backtest|plan>"""
 import argparse
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import pandas as pd
 
-from . import buildup, data, oi
+from . import buildup, data, momentum, oi
 from .backtest import EXITS, likely_range, run, split_date, stats, verdict
 from .check import check, read_picks
 from .rules import RULES, Params, evaluate
@@ -164,12 +165,13 @@ def cmd_plan(a):
     today = pd.Timestamp.now(tz=data.IST).tz_localize(None).normalize()
     if a.date:
         today = min(today, pd.Timestamp(a.date))
-    # Picks need 50 days of history, and 20-day trades look back 25 days more.
-    first = min(today, buildup.PAPER_START) - pd.Timedelta(days=130)
-    for day in pd.bdate_range(first, today):
-        oi.fetch_day(day, a.data)  # holidays have no file, and saved days are skipped
+    # Momentum needs a year of prices before the start of the current list.
+    first = min(today, buildup.PAPER_START) - pd.Timedelta(days=430)
+    with ThreadPoolExecutor(4) as pool:  # holidays have no file, and saved days are skipped
+        list(pool.map(lambda day: oi.fetch_day(day, a.data), pd.bdate_range(first, today)))
     futures = oi.load_futures(a.data, first, today)
-    table = buildup.add_signals(oi.join_contracts(futures))
+    joined = oi.join_contracts(futures)
+    table = buildup.add_signals(joined)
     last, watch = buildup.watchlist(table)
     print(f"\nPLAN FOR THE NEXT TRADING DAY, from the close on {last:%a %d %b %Y}")
     if last < today:
@@ -209,15 +211,52 @@ def cmd_plan(a):
     show_watch(watch[watch.status == "DIPPED"], "Dipped. Enter only after a close above:", "enter_above")
     show_watch(watch[watch.status == "WAIT FOR DIP"], "Strong OI, too early. Wait for a close below:",
                "dip_price")
-    print(f"\n4. PAPER SCORE for signals since {buildup.PAPER_START:%d %b %Y}, after costs")
+    show_momentum(table)
+
+    print(f"\n5. PAPER SCORE for signals since {buildup.PAPER_START:%d %b %Y}, after costs")
     for plan in buildup.PLANS:
         gains, still_open = buildup.paper_score(table, plan)
         result = (f"{sum(g > 0 for g in gains) / len(gains):.0%} won, "
                   f"average {sum(gains) / len(gains):+.2%}" if gains else "no result yet")
         print(f"  {plan:<7} {len(gains)} finished, {still_open} open: {result}")
 
-    print("\nPaper trade only. Neither version is proven, and buying calls lost money.")
+    months = momentum.performance(joined, buildup.PAPER_START)
+    if months.empty:
+        print("  Momentum: starts with the first list after "
+              f"{buildup.PAPER_START:%d %b %Y}: no result yet")
+    else:
+        total, market = (1 + months).prod() - 1
+        print(f"  Momentum since {months.index[0]:%d %b %Y}: {total:+.2%}, NIFTY {market:+.2%}")
+
+    print("\nPaper trade only. None of these is proven, and buying calls lost money.")
     print("Check results dates and news yourself.")
+
+
+def show_momentum(table):
+    chosen = momentum.lists(momentum.scores(momentum.wide(table)))
+    print("\n4. MOMENTUM TOP 20")
+    if not chosen:
+        print("  Not enough price history.")
+        return
+    *earlier, latest = chosen
+    last = table.index.get_level_values("date").max()
+    names = chosen[latest]
+    when = "buy at the next open" if latest == last else "held until the next month-end list"
+    print(f"  List from {latest:%d %b %Y}, {when}. Strongest first:")
+    for i in range(0, len(names), 7):
+        print("    " + ", ".join(names[i:i + 7]))
+    if earlier:
+        old = chosen[earlier[-1]]
+        print(f"  Joined: {', '.join(s for s in names if s not in old) or 'none'}")
+        print(f"  Dropped: {', '.join(s for s in old if s not in names) or 'none'}")
+    b = momentum.breakouts(table, names)
+    print("\n  Breakout watch (nearest future). Each must close above its 20-day high:")
+    print(f"    {'':<13}{'':<11}{'close':>10}{'level':>11}{'away':>7}")
+    for r in b[b.status != ""].sort_values("status").itertuples():
+        print(f"    {r.symbol:<13}{r.status:<11}{r.close:>10.2f}{r.level:>11.2f}{r.gap:>7.1%}"
+              f"{'  1-year high' if r.year_high else ''}")
+    if (b.status == "").all():
+        print("    None is within 3% of its 20-day high.")
 
 
 def show_trade(t, plan):

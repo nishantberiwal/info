@@ -40,8 +40,9 @@ python -m pickfilter plan
 ```
 
 Run it after about 7 pm on a trading day, when NSE has published the F&O file. The first run
-downloads about four months of files. It prints new trades with entry, stop, target and exit,
-then trades already running, a watchlist, and a paper score for signals since 28 December 2026. `--date 2026-12-23` shows the plan for a past day.
+downloads about 14 months of files, which takes a few minutes. It prints new trades with entry, stop, target and exit,
+then trades already running, a watchlist, the momentum top 20, and a paper score for signals
+since 28 December 2026. `--date 2026-12-23` shows the plan for a past day.
 
 1. **Pick:** price, turnover and OI (all expiries added together) rose. Keep the 5 biggest OI
    increases in percent. Bonus and split days don't count.
@@ -73,6 +74,23 @@ then trades already running, a watchlist, and a paper score for signals since 28
   2025-2026, assuming 3% for spread and charges. In-the-money calls did worse.
 - The 2025-2026 period has now been looked at more than once, so only paper trades from here on
   are a truly fresh test.
+
+## Momentum top 20
+
+Part of the evening plan. On the last trading day of each month it ranks every F&O stock by its
+6 and 12-month returns, each divided by volatility, and lists the top 20. On paper they are bought
+in equal amounts at the next open and held until the next list.
+
+| After 0.3% costs on changes | 2021-2024 | 2025-2026 |
+|---|---|---|
+| Momentum top 20 | +23.6% a year | +1.4% a year |
+| NIFTY futures | +8.9% a year | -1.7% a year |
+
+- Buying every F&O stock equally did about as well in 2025-2026, so the ranking itself is unproven there.
+- It fell about 20% at its worst in both periods.
+- **Breakout watch:** list stocks within 3% of their 20-day high. Being *near* it gave no advantage.
+  Stocks that *closed above* it beat NIFTY by 1.8% (2021-2024) and 0.8% (2025-2026) over the next
+  20 days, against 1.1% and 0.5% for any stock on the list. High volume did not reliably add to that.
 
 ## Test the rules
 
