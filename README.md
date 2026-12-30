@@ -75,6 +75,23 @@ since 28 December 2026. `--date 2026-12-23` shows the plan for a past day.
 - The 2025-2026 period has now been looked at more than once, so only paper trades from here on
   are a truly fresh test.
 
+### Extra checks on each new trade
+
+Shown as notes, **not filters**. Average per trade of the 20-day version when the check says yes:
+
+| Check on the signal day | 2020-22 | 2023-24 | 2025-26 |
+|---|---|---|---|
+| *All trades* | *+1.9%* | *+1.1%* | *+0.6%* |
+| Put-call ratio (open interest) above 0.7 | +4.2% | +1.6% | +1.0% |
+| MACD (12, 26) above zero | +2.1% | +1.9% | +0.8% |
+| Delivery % above its 20-day average | +2.2% | +2.2% | +0.8% |
+| Money Flow Index (14) above 50 | +2.1% | +1.8% | +0.7% |
+
+These are the best of 56 filters, and about 7 would pass all three periods by luck. The paper score
+compares trades with a yes and a no, so new trades can show which ones help. RSI, ADX, Supertrend,
+Bollinger Bands, EMA crosses, volume, and a score combining over 30 indicators did not hold up. Entering only
+stocks with an ATR of 3.5% or more cut stop-outs, but lowered the average gain in 2023-24.
+
 ## Momentum top 20
 
 Part of the evening plan. On the last trading day of each month it ranks every F&O stock by its

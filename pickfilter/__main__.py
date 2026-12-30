@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pandas as pd
 
-from . import buildup, data, momentum, oi
+from . import buildup, checks, data, momentum, oi
 from .backtest import EXITS, likely_range, run, split_date, stats, verdict
 from .check import check, read_picks
 from .rules import RULES, Params, evaluate
@@ -197,6 +197,9 @@ def cmd_plan(a):
             c = p["option"]
             print(f"    Call    {c.strike:g} CE {c.expiry:%d %b}, closed at {c.close:.2f}. "
                   "3-day version only. Exit when the FUTURE hits the stop or target")
+        print("    Checks (notes only, don't skip a trade because of them):")
+        for name, passed in checks.judge(table, p["symbol"], last, a.data).items():
+            print(f"      {'no data' if passed is None else 'yes' if passed else 'no':<8}{name}")
 
     print("\n2. TRADES ALREADY RUNNING")
     for plan in buildup.PLANS:
@@ -219,6 +222,11 @@ def cmd_plan(a):
         result = (f"{sum(g > 0 for g in gains) / len(gains):.0%} won, "
                   f"average {sum(gains) / len(gains):+.2%}" if gains else "no result yet")
         print(f"  {plan:<7} {len(gains)} finished, {still_open} open: {result}")
+
+    print("  Checks, 20-day version, average when yes / when no:")
+    average = lambda g: f"{sum(g) / len(g):+.2%} ({len(g)})" if g else "no result yet"
+    for name, (yes, no) in checks.score(table, a.data).items():
+        print(f"    {name:<35}{average(yes)} / {average(no)}")
 
     months = momentum.performance(joined, buildup.PAPER_START)
     if months.empty:

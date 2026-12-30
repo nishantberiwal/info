@@ -161,14 +161,14 @@ def _started(d, first):
         if len(after):
             s = t.loc[date]
             skipped = after.open.iloc[0] > s.close + MAX_GAP_ATR * s.atr
-            yield symbol, after, s.atr, skipped
+            yield symbol, date, after, s.atr, skipped
 
 
 def running_trades(d, futures, plan):
     """Trades that are open, or that ended on the latest day, in today's prices."""
     dates = d.index.get_level_values("date").unique().sort_values()
     rows = []
-    for symbol, after, atr, skipped in _started(d, dates[-PLANS[plan]["max_days"] - 1:][0]):
+    for symbol, _, after, atr, skipped in _started(d, dates[-PLANS[plan]["max_days"] - 1:][0]):
         quote = contract(futures, symbol, dates[-1])
         trade = follow(after[["open", "high", "low", "close"]].to_numpy(), atr, **PLANS[plan])
         if skipped:
@@ -183,15 +183,17 @@ def running_trades(d, futures, plan):
     return rows
 
 
-def paper_score(d, plan):
-    """Gains after costs for finished trades since PAPER_START, and the number still open."""
-    gains, still_open = [], 0
-    for _, after, atr, skipped in _started(d, PAPER_START):
+def paper_trades(d, plan):
+    """(symbol, signal date, gain after costs) since PAPER_START. The gain is None while open."""
+    for symbol, date, after, atr, skipped in _started(d, PAPER_START):
         if skipped:
             continue
         t = follow(after[["open", "high", "low", "close"]].to_numpy(), atr, **PLANS[plan])
-        if t["status"] == "OPEN":
-            still_open += 1
-        else:
-            gains.append(t["sold"] / t["buy"] - 1 - COST)
-    return gains, still_open
+        yield symbol, date, None if t["status"] == "OPEN" else t["sold"] / t["buy"] - 1 - COST
+
+
+def paper_score(d, plan):
+    """Gains after costs for finished trades since PAPER_START, and the number still open."""
+    gains = [gain for *_, gain in paper_trades(d, plan)]
+    done = [g for g in gains if g is not None]
+    return done, len(gains) - len(done)
